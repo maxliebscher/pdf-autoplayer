@@ -2,19 +2,11 @@
 
 A lightweight fullscreen-friendly PDF viewer with autoplay, loop mode, drag-and-drop loading, keyboard shortcuts, and simple presentation controls.
 
-## Preview
+![PDF Autoplayer screenshot](assets/screenshot.jpg)
 
-Add your screenshot here after the first release:
+**Live Demo:** https://maxliebscher.github.io/pdf-autoplayer/
 
-```text
-assets/screenshot.png
-```
 
-Example markdown once your screenshot is ready:
-
-```md
-![PDF Autoplayer screenshot](assets/screenshot.png)
-```
 
 ## Features
 
@@ -31,17 +23,13 @@ Example markdown once your screenshot is ready:
 
 ## How to use
 
-### Option 1: Open locally
+### Option 1: Use the live demo
 
-Just open `index.html` in your browser.
+Open the demo link above and load your PDF directly in the browser. Your files stay local, nothing gets uploaded.
 
-### Option 2: Publish with GitHub Pages
+### Option 2: Open locally
 
-1. Push the repository to GitHub.
-2. Open the repository settings.
-3. Go to **Pages**.
-4. Set the source to deploy from the main branch.
-5. Open the generated GitHub Pages URL.
+Just open the downloaded `index.html` in your browser.
 
 ## Controls
 
@@ -84,10 +72,7 @@ index.html?seconds=2.5&loop=1&autostart=1&zoom=1.2
 
 This project uses the PDF.js distribution from jsDelivr.
 
-## Version
-
-Current release: **v0.1.0**
-
 ## License
 
-MIT License. See `LICENSE`.
+MIT License. See LICENSE.
+
