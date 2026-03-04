@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A simple fullscreen-friendly PDF autoplay viewer for presentations, kiosks, and hands-free page playback." />
+  <title>PDF Autoplayer</title>
+  <style>
+    :root {
+      --bg: #111315;
+      --panel: #1b1f24;
+      --panel-2: #252b33;
+      --text: #f2f4f7;
+      --muted: #b3bcc8;
+      --accent: #7fb0ff;
+      --accent-2: #3c79e6;
+      --danger: #c95a5a;
+      --border: #38414d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: linear-gradient(180deg, #171b20, #12161a);
+      border-bottom: 1px solid var(--border);
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .group {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      min-height: 64px;
+    }
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+    .span-5 { grid-column: span 5; }
+    button, input, select, .file-label {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    button, .file-label {
+      cursor: pointer;
+      transition: transform .05s ease, background .2s ease, border-color .2s ease;
+      user-select: none;
+    }
+    button:hover, .file-label:hover {
+      border-color: var(--accent);
+      background: #2c3440;
+    }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: var(--accent-2);
+      border-color: var(--accent-2);
+    }
+    button.danger {
+      background: #512424;
+      border-color: #7b3535;
+    }
+    input[type="number"] { width: 92px; }
+    input[type="checkbox"] { width: 18px; height: 18px; padding: 0; }
+    input[type="range"] { padding: 0; width: 140px; }
+    #pdfFile { display: none; }
+    .meta {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .viewer-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 16px;
+      gap: 12px;
+    }
+    .dropzone {
+      width: min(1100px, 100%);
+      border: 2px dashed var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      text-align: center;
+      color: var(--muted);
+      background: rgba(255,255,255,0.02);
+    }
+    .dropzone.active {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(127,176,255,0.08);
+    }
+    .canvas-shell {
+      width: min(1200px, 100%);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      overflow: auto;
+      background: #0b0d10;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      min-height: 300px;
+    }
+    body.presentation-mode {
+      background: #000;
+    }
+    body.presentation-mode .toolbar,
+    body.presentation-mode .status,
+    body.presentation-mode .dropzone {
+      display: none !important;
+    }
+    body.presentation-mode .viewer-wrap {
+      padding: 0;
+      gap: 0;
+    }
+    body.presentation-mode .canvas-shell {
+      width: 100vw;
+      max-width: 100vw;
+      height: 100vh;
+      min-height: 100vh;
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+      margin: 0;
+      background: #000;
+      justify-content: center;
+      align-items: center;
+      overflow: auto;
+    }
+    body.presentation-mode canvas {
+      max-width: none;
+      box-shadow: none;
+    }
+    canvas {
+      max-width: 100%;
+      height: auto;
+      box-shadow: 0 20px 60px rgba(0,0,0,.45);
+      background: white;
+    }
+    .status {
+      width: min(1200px, 100%);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    kbd {
+      background: #20252c;
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 12px;
+      color: #d9dee6;
+    }
+    @media (max-width: 980px) {
+      .toolbar { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+      .span-3, .span-4, .span-5 { grid-column: span 1; }
+      .status { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="group span-4">
+      <label class="file-label" for="pdfFile">Choose PDF</label>
+      <input id="pdfFile" type="file" accept="application/pdf" />
+      <button id="btnPrev">◀ Prev</button>
+      <button id="btnNext">Next ▶</button>
+      <label>Page <input id="pageInput" type="number" min="1" step="1" value="1" /></label>
+      <span class="meta" id="pageMeta">No PDF loaded</span>
+    </div>
+
+    <div class="group span-4">
+      <button id="btnPlay" class="primary">Play</button>
+      <button id="btnStop" class="danger">Stop</button>
+      <label>Sec./page <input id="secondsInput" type="number" min="0.2" step="0.1" value="3" /></label>
+      <label><input id="loopInput" type="checkbox" checked /> Loop</label>
+      <label><input id="autostartInput" type="checkbox" /> Autostart after load</label>
+    </div>
+
+    <div class="group span-4">
+      <button id="btnFit">Fit Width</button>
+      <label>Zoom <input id="zoomRange" type="range" min="0.5" max="3" step="0.1" value="1.3" /></label>
+      <span id="zoomLabel">130%</span>
+      <button id="btnFullscreen">Fullscreen</button>
+      <button id="btnFirst">First Page</button>
+    </div>
+  </div>
+
+  <div class="viewer-wrap">
+    <div id="dropzone" class="dropzone">
+      Drag and drop a PDF here or load one above with <strong>Choose PDF</strong>.
+    </div>
+
+    <div class="status">
+      <div id="statusText">Ready.</div>
+      <div>
+        Shortcuts: <kbd>Space</kbd> Play/Stop,
+        <kbd>←</kbd>/<kbd>→</kbd> Page,
+        <kbd>Home</kbd> First page,
+        <kbd>F</kbd> Fullscreen,
+        <kbd>Esc</kbd> Exit
+      </div>
+    </div>
+
+    <div id="presentationShell" class="canvas-shell">
+      <canvas id="pdfCanvas"></canvas>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.624/build/pdf.min.mjs';
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.624/build/pdf.worker.min.mjs';
+
+    const APP_VERSION = 'v0.1.0';
+
+    const els = {
+      pdfFile: document.getElementById('pdfFile'),
+      pageInput: document.getElementById('pageInput'),
+      secondsInput: document.getElementById('secondsInput'),
+      loopInput: document.getElementById('loopInput'),
+      autostartInput: document.getElementById('autostartInput'),
+      btnPlay: document.getElementById('btnPlay'),
+      btnStop: document.getElementById('btnStop'),
+      btnPrev: document.getElementById('btnPrev'),
+      btnNext: document.getElementById('btnNext'),
+      btnFit: document.getElementById('btnFit'),
+      btnFullscreen: document.getElementById('btnFullscreen'),
+      btnFirst: document.getElementById('btnFirst'),
+      pageMeta: document.getElementById('pageMeta'),
+      statusText: document.getElementById('statusText'),
+      dropzone: document.getElementById('dropzone'),
+      zoomRange: document.getElementById('zoomRange'),
+      zoomLabel: document.getElementById('zoomLabel'),
+      canvas: document.getElementById('pdfCanvas'),
+      presentationShell: document.getElementById('presentationShell')
+    };
+
+    const ctx = els.canvas.getContext('2d');
+
+    let pdfDoc = null;
+    let pageNum = 1;
+    let renderTask = null;
+    let isPlaying = false;
+    let timer = null;
+    let zoom = parseFloat(els.zoomRange.value);
+    let fitToWidth = false;
+
+    function setStatus(text) {
+      els.statusText.textContent = text;
+    }
+
+    function updateMeta() {
+      if (!pdfDoc) {
+        els.pageMeta.textContent = 'No PDF loaded';
+        return;
+      }
+      els.pageMeta.textContent = `Page ${pageNum} / ${pdfDoc.numPages}`;
+      els.pageInput.max = String(pdfDoc.numPages);
+      els.pageInput.value = String(pageNum);
+    }
+
+    function stopPlayback() {
+      isPlaying = false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      setStatus('Autoplay stopped.');
+    }
+
+    async function renderPage(num) {
+      if (!pdfDoc) return;
+      if (renderTask) {
+        try { renderTask.cancel(); } catch {}
+      }
+
+      const page = await pdfDoc.getPage(num);
+      const unscaled = page.getViewport({ scale: 1 });
+
+      let scale = zoom;
+      if (fitToWidth) {
+        const shell = els.presentationShell;
+        const paddingOffset = document.body.classList.contains('presentation-mode') ? 0 : 40;
+        const available = Math.max(200, shell.clientWidth - paddingOffset);
+        scale = available / unscaled.width;
+      }
+
+      const viewport = page.getViewport({ scale });
+      const outputScale = window.devicePixelRatio || 1;
+
+      els.canvas.width = Math.floor(viewport.width * outputScale);
+      els.canvas.height = Math.floor(viewport.height * outputScale);
+      els.canvas.style.width = `${Math.floor(viewport.width)}px`;
+      els.canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+      const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
+
+      renderTask = page.render({
+        canvasContext: ctx,
+        viewport,
+        transform
+      });
+
+      try {
+        await renderTask.promise;
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException') {
+          console.error(err);
+          setStatus('Error while rendering page.');
+        }
+      }
+
+      updateMeta();
+    }
+
+    async function goToPage(num) {
+      if (!pdfDoc) return;
+      const clamped = Math.min(Math.max(1, Number(num) || 1), pdfDoc.numPages);
+      pageNum = clamped;
+      await renderPage(pageNum);
+    }
+
+    async function nextPage(auto = false) {
+      if (!pdfDoc) return;
+      if (pageNum < pdfDoc.numPages) {
+        pageNum += 1;
+        await renderPage(pageNum);
+      } else if (els.loopInput.checked) {
+        pageNum = 1;
+        await renderPage(pageNum);
+      } else if (auto) {
+        stopPlayback();
+        return;
+      }
+    }
+
+    async function prevPage() {
+      if (!pdfDoc) return;
+      pageNum = Math.max(1, pageNum - 1);
+      await renderPage(pageNum);
+    }
+
+    function scheduleNext() {
+      if (!isPlaying || !pdfDoc) return;
+      const secs = Math.max(0.2, Number(els.secondsInput.value) || 3);
+      timer = setTimeout(async () => {
+        await nextPage(true);
+        if (isPlaying) scheduleNext();
+      }, secs * 1000);
+    }
+
+    function startPlayback() {
+      if (!pdfDoc) {
+        setStatus('Please load a PDF first.');
+        return;
+      }
+      if (isPlaying) return;
+      isPlaying = true;
+      setStatus('Autoplay running.');
+      scheduleNext();
+    }
+
+    async function loadPdfFromArrayBuffer(buffer, name = 'PDF') {
+      stopPlayback();
+      setStatus(`Loading ${name}...`);
+      try {
+        const loadingTask = pdfjsLib.getDocument({ data: buffer });
+        pdfDoc = await loadingTask.promise;
+        pageNum = 1;
+        updateMeta();
+        await renderPage(pageNum);
+        setStatus(`${name} loaded. ${APP_VERSION}`);
+        if (els.autostartInput.checked) startPlayback();
+      } catch (err) {
+        console.error(err);
+        setStatus('Could not load PDF.');
+      }
+    }
+
+    els.pdfFile.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const buffer = await file.arrayBuffer();
+      loadPdfFromArrayBuffer(buffer, file.name);
+    });
+
+    els.btnPlay.addEventListener('click', startPlayback);
+    els.btnStop.addEventListener('click', stopPlayback);
+    els.btnPrev.addEventListener('click', async () => { stopPlayback(); await prevPage(); });
+    els.btnNext.addEventListener('click', async () => { stopPlayback(); await nextPage(false); });
+    els.btnFirst.addEventListener('click', async () => { stopPlayback(); await goToPage(1); });
+    els.pageInput.addEventListener('change', async () => { stopPlayback(); await goToPage(els.pageInput.value); });
+    els.btnFit.addEventListener('click', async () => {
+      fitToWidth = !fitToWidth;
+      els.btnFit.textContent = fitToWidth ? 'Fit Width: On' : 'Fit Width';
+      if (pdfDoc) await renderPage(pageNum);
+    });
+    els.zoomRange.addEventListener('input', async () => {
+      zoom = parseFloat(els.zoomRange.value);
+      els.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      fitToWidth = false;
+      els.btnFit.textContent = 'Fit Width';
+      if (pdfDoc) await renderPage(pageNum);
+    });
+    async function togglePresentationFullscreen() {
+      if (!document.fullscreenElement) {
+        document.body.classList.add('presentation-mode');
+        await els.presentationShell.requestFullscreen().catch(() => {
+          document.body.classList.remove('presentation-mode');
+        });
+      } else {
+        await document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    els.btnFullscreen.addEventListener('click', togglePresentationFullscreen);
+
+    document.addEventListener('fullscreenchange', async () => {
+      const inPresentation = document.fullscreenElement === els.presentationShell;
+      document.body.classList.toggle('presentation-mode', inPresentation);
+      els.btnFullscreen.textContent = inPresentation ? 'Exit Fullscreen' : 'Fullscreen';
+      if (pdfDoc) await renderPage(pageNum);
+    });
+
+    ['dragenter', 'dragover'].forEach(evt => {
+      els.dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        els.dropzone.classList.add('active');
+      });
+    });
+    ['dragleave', 'drop'].forEach(evt => {
+      els.dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        els.dropzone.classList.remove('active');
+      });
+    });
+    els.dropzone.addEventListener('drop', async (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file || file.type !== 'application/pdf') {
+        setStatus('Please drop a PDF file.');
+        return;
+      }
+      const buffer = await file.arrayBuffer();
+      loadPdfFromArrayBuffer(buffer, file.name);
+    });
+
+    window.addEventListener('keydown', async (e) => {
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (typing && e.key !== 'Escape') return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        isPlaying ? stopPlayback() : startPlayback();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stopPlayback();
+        await nextPage(false);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stopPlayback();
+        await prevPage();
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        els.btnFullscreen.click();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        stopPlayback();
+        await goToPage(1);
+      }
+    });
+
+    window.addEventListener('resize', async () => {
+      if (fitToWidth && pdfDoc) await renderPage(pageNum);
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('seconds')) els.secondsInput.value = params.get('seconds');
+    if (params.has('loop')) els.loopInput.checked = params.get('loop') !== '0';
+    if (params.has('autostart')) els.autostartInput.checked = params.get('autostart') === '1';
+    if (params.has('zoom')) {
+      const z = Number(params.get('zoom'));
+      if (!Number.isNaN(z) && z >= 0.5 && z <= 3) {
+        els.zoomRange.value = String(z);
+        zoom = z;
+        els.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      }
+    }
+  </script>
+</body>
+</html>
