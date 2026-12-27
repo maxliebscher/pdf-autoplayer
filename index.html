@@ -263,7 +263,9 @@
     let pdfDoc = null;
     let pageNum = 1;
     let renderTask = null;
+    let renderSeq = 0;
     let isPlaying = false;
+    let playSession = 0;
     let timer = null;
     let zoom = parseFloat(els.zoomRange.value);
     let fitToWidth = false;
@@ -284,6 +286,7 @@
 
     function stopPlayback() {
       isPlaying = false;
+      playSession += 1;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -292,12 +295,22 @@
     }
 
     async function renderPage(num) {
-      if (!pdfDoc) return;
+      const doc = pdfDoc;
+      if (!doc) return;
+      const seq = ++renderSeq;
       if (renderTask) {
-        try { renderTask.cancel(); } catch {}
+        const previousTask = renderTask;
+        renderTask = null;
+        try {
+          previousTask.cancel();
+          await previousTask.promise;
+        } catch {}
       }
+      if (seq !== renderSeq || doc !== pdfDoc) return;
 
-      const page = await pdfDoc.getPage(num);
+      const page = await doc.getPage(num);
+      if (seq !== renderSeq || doc !== pdfDoc) return;
+
       const unscaled = page.getViewport({ scale: 1 });
 
       let scale = zoom;
@@ -318,27 +331,35 @@
 
       const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
 
-      renderTask = page.render({
+      const task = page.render({
         canvasContext: ctx,
         viewport,
         transform
       });
+      renderTask = task;
 
       try {
-        await renderTask.promise;
+        await task.promise;
       } catch (err) {
         if (err?.name !== 'RenderingCancelledException') {
           console.error(err);
           setStatus('Error while rendering page.');
         }
+      } finally {
+        if (renderTask === task) {
+          renderTask = null;
+        }
       }
 
-      updateMeta();
+      if (seq === renderSeq && doc === pdfDoc) {
+        updateMeta();
+      }
     }
 
     async function goToPage(num) {
       if (!pdfDoc) return;
-      const clamped = Math.min(Math.max(1, Number(num) || 1), pdfDoc.numPages);
+      const parsed = Math.trunc(Number(num));
+      const clamped = Math.min(Math.max(1, Number.isFinite(parsed) && parsed >= 1 ? parsed : 1), pdfDoc.numPages);
       pageNum = clamped;
       await renderPage(pageNum);
     }
@@ -363,12 +384,19 @@
       await renderPage(pageNum);
     }
 
-    function scheduleNext() {
-      if (!isPlaying || !pdfDoc) return;
-      const secs = Math.max(0.2, Number(els.secondsInput.value) || 3);
+    function scheduleNext(session = playSession) {
+      if (!isPlaying || !pdfDoc || session !== playSession) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      const parsedSecs = Number(els.secondsInput.value);
+      const secs = Number.isFinite(parsedSecs) && parsedSecs >= 0.2 ? parsedSecs : 3;
       timer = setTimeout(async () => {
+        timer = null;
+        if (!isPlaying || session !== playSession) return;
         await nextPage(true);
-        if (isPlaying) scheduleNext();
+        if (isPlaying && session === playSession) scheduleNext(session);
       }, secs * 1000);
     }
 
@@ -379,16 +407,31 @@
       }
       if (isPlaying) return;
       isPlaying = true;
+      playSession += 1;
       setStatus('Autoplay running.');
-      scheduleNext();
+      scheduleNext(playSession);
     }
 
     async function loadPdfFromArrayBuffer(buffer, name = 'PDF') {
       stopPlayback();
+      renderSeq += 1;
+      if (renderTask) {
+        const previousTask = renderTask;
+        renderTask = null;
+        try {
+          previousTask.cancel();
+          await previousTask.promise;
+        } catch {}
+      }
       setStatus(`Loading ${name}...`);
       try {
         const loadingTask = pdfjsLib.getDocument({ data: buffer });
-        pdfDoc = await loadingTask.promise;
+        const nextDoc = await loadingTask.promise;
+        const previousDoc = pdfDoc;
+        pdfDoc = nextDoc;
+        if (previousDoc) {
+          previousDoc.destroy().catch(() => {});
+        }
         pageNum = 1;
         updateMeta();
         await renderPage(pageNum);
@@ -402,6 +445,7 @@
 
     els.pdfFile.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
+      e.target.value = '';
       if (!file) return;
       const buffer = await file.arrayBuffer();
       loadPdfFromArrayBuffer(buffer, file.name);
@@ -461,7 +505,12 @@
     });
     els.dropzone.addEventListener('drop', async (e) => {
       const file = e.dataTransfer?.files?.[0];
-      if (!file || file.type !== 'application/pdf') {
+      const isPdf = Boolean(file) && (
+        file.type === 'application/pdf' ||
+        file.type === 'application/x-pdf' ||
+        file.name.toLowerCase().endsWith('.pdf')
+      );
+      if (!isPdf) {
         setStatus('Please drop a PDF file.');
         return;
       }
@@ -500,12 +549,15 @@
     });
 
     const params = new URLSearchParams(window.location.search);
-    if (params.has('seconds')) els.secondsInput.value = params.get('seconds');
+    if (params.has('seconds')) {
+      const s = Number(params.get('seconds'));
+      if (Number.isFinite(s) && s >= 0.2) els.secondsInput.value = String(s);
+    }
     if (params.has('loop')) els.loopInput.checked = params.get('loop') !== '0';
     if (params.has('autostart')) els.autostartInput.checked = params.get('autostart') === '1';
     if (params.has('zoom')) {
       const z = Number(params.get('zoom'));
-      if (!Number.isNaN(z) && z >= 0.5 && z <= 3) {
+      if (Number.isFinite(z) && z >= 0.5 && z <= 3) {
         els.zoomRange.value = String(z);
         zoom = z;
         els.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
